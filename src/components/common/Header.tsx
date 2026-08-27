@@ -30,7 +30,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu, onOpenSearch
     setActiveBranchId,
     branches,
     currentSectionMeta,
-    setCurrentSection
+    setCurrentSection,
+    authUser,
+    setIsAuthModalOpen
   } = useSettings();
 
   const handleSearchClick = () => {
@@ -150,26 +152,41 @@ export const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu, onOpenSearch
           {themeMode === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-amber-400" />}
         </button>
 
-        {/* User Profile Block */}
-        <div 
-          onClick={() => setCurrentSection('profile')}
-          id="header-user-profile-pill"
-          className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-        >
-          <div className="flex flex-col items-end hidden sm:flex">
-            <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-              {currentUser?.fullName || 'Sarah Jenkins'}
+        {/* User Profile Block & Firebase Auth Trigger */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsAuthModalOpen(true)}
+            id="header-firebase-auth-btn"
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors cursor-pointer"
+            title={authUser ? `Firebase Auth: ${authUser.email}` : 'Sign In with Firebase Auth'}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span className="text-[11px] hidden sm:inline">
+              {authUser ? 'Firebase Active' : 'Sign In'}
             </span>
-            <span className="text-[10px] text-slate-400 uppercase font-medium leading-none">
-              {currentRole?.name || 'Super Admin'}
-            </span>
+          </button>
+
+          <div 
+            onClick={() => setCurrentSection('profile')}
+            id="header-user-profile-pill"
+            className="flex items-center gap-2 pl-1 pr-1.5 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+          >
+            <div className="flex flex-col items-end hidden sm:flex">
+              <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                {authUser?.displayName || currentUser?.fullName || 'Sarah Jenkins'}
+              </span>
+              <span className="text-[10px] text-slate-400 uppercase font-medium leading-none">
+                {currentRole?.name || 'Super Admin'}
+              </span>
+            </div>
+            <img
+              src={authUser?.photoURL || currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+              alt="User Avatar"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 ring-1 ring-indigo-500/20"
+            />
           </div>
-          <img
-            src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
-            alt="User Avatar"
-            referrerPolicy="no-referrer"
-            className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 ring-1 ring-indigo-500/20"
-          />
         </div>
       </div>
     </header>

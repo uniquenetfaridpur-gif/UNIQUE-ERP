@@ -54,9 +54,11 @@ import { SystemMaintenanceView } from './components/sections/SystemMaintenanceVi
 import { DatabaseSettingsView } from './components/sections/DatabaseSettingsView';
 import { ApiWebhooksView } from './components/sections/ApiWebhooksView';
 import { SkeletonLoader } from './components/common/SkeletonLoader';
+import { AccessDeniedView } from './components/common/AccessDeniedView';
+import { AuthModal } from './components/common/AuthModal';
 
 const SettingsContent: React.FC = () => {
-  const { currentSection, isLoading } = useSettings();
+  const { currentSection, isLoading, canAccessSection } = useSettings();
 
   const getSkeletonVariant = (section: string): 'table' | 'cards' | 'form' => {
     const tableSections = [
@@ -74,6 +76,10 @@ const SettingsContent: React.FC = () => {
   const renderSection = () => {
     if (isLoading) {
       return <SkeletonLoader variant={getSkeletonVariant(currentSection)} />;
+    }
+
+    if (!canAccessSection(currentSection)) {
+      return <AccessDeniedView sectionId={currentSection} />;
     }
 
     switch (currentSection) {
@@ -146,50 +152,67 @@ const SettingsContent: React.FC = () => {
   );
 };
 
-export default function App() {
+const AppLayout: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const { isAuthModalOpen, setIsAuthModalOpen, authUser, currentUser } = useSettings();
 
   return (
-    <SettingsProvider>
-      <div className="h-screen w-full bg-[#f1f5f9] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex overflow-hidden font-sans antialiased">
-        <Sidebar
-          isOpenMobile={isMobileMenuOpen}
-          onCloseMobile={() => setIsMobileMenuOpen(false)}
+    <div className="h-screen w-full bg-[#f1f5f9] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex overflow-hidden font-sans antialiased">
+      <Sidebar
+        isOpenMobile={isMobileMenuOpen}
+        onCloseMobile={() => setIsMobileMenuOpen(false)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <Header
+          onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
         />
 
-        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-          <Header
-            onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          />
+        <Breadcrumb />
 
-          <Breadcrumb />
+        <SettingsContent />
 
-          <SettingsContent />
-
-          {/* Professional Polish Enterprise Status Footer */}
-          <footer className="h-10 bg-white dark:bg-[#0f172a] border-t border-slate-200 dark:border-slate-800 mt-auto flex items-center justify-between px-6 shrink-0 transition-colors">
-            <div className="flex items-center gap-6">
-              <div className="flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                  Database: Online
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                  Radius: Stable
-                </span>
-              </div>
+        {/* Professional Polish Enterprise Status Footer */}
+        <footer className="h-10 bg-white dark:bg-[#0f172a] border-t border-slate-200 dark:border-slate-800 mt-auto flex items-center justify-between px-6 shrink-0 transition-colors">
+          <div className="flex items-center gap-4 sm:gap-6">
+            <div className="flex items-center gap-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
+                Database: Online
+              </span>
             </div>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium font-mono">
-              ERP v5.14-stable • Build 2026.08
-            </span>
-          </footer>
-        </div>
-
-        <GlobalSearchModal />
+            <div className="flex items-center gap-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
+                Radius: Stable
+              </span>
+            </div>
+            <div className="hidden sm:flex items-center gap-2">
+              <div className={`w-1.5 h-1.5 rounded-full ${authUser ? 'bg-indigo-500' : 'bg-emerald-500'}`}></div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
+                Auth: {authUser ? 'Firebase Synced' : 'Active Session'}
+              </span>
+            </div>
+          </div>
+          <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium font-mono">
+            ERP v5.14-stable • Build 2026.08
+          </span>
+        </footer>
       </div>
+
+      <GlobalSearchModal />
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+      />
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <SettingsProvider>
+      <AppLayout />
     </SettingsProvider>
   );
 }

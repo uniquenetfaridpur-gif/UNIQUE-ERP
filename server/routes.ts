@@ -113,6 +113,160 @@ apiRouter.post('/auth/switch-role', (req, res) => {
   res.status(400).json({ error: 'Invalid user or role target' });
 });
 
+apiRouter.post('/auth/sync-firebase', (req, res) => {
+  try {
+    const { uid, email, displayName, photoURL } = req.body;
+    if (!uid && !email) {
+      return res.status(400).json({ error: 'Missing UID or email in payload' });
+    }
+
+    const users = dbManager.get('users');
+    const roles = dbManager.get('roles');
+    const sessions = dbManager.get('sessions');
+    const auditLogs = dbManager.get('auditLogs');
+
+    // Find existing user by email or by id
+    let user = users.find(u => (email && u.email.toLowerCase() === email.toLowerCase()) || u.id === uid);
+
+    if (!user) {
+      // Create new operator profile
+      const isSuperAdminEmail = email && (email.includes('admin') || email === 'uniquenetfaridpur@gmail.com');
+      const defaultRole = isSuperAdminEmail
+        ? (roles.find(r => r.name.toLowerCase().includes('super') || r.name.toLowerCase().includes('admin')) || roles[0])
+        : roles[0];
+
+      user = {
+        id: uid || generateId('usr_'),
+        username: email ? email.split('@')[0] : 'operator',
+        fullName: displayName || 'Enterprise Operator',
+        email: email || 'operator@skynetisp.com',
+        mobile: '+880 1711-000000',
+        designation: isSuperAdminEmail ? 'Chief Network Architect' : 'Operations Specialist',
+        department: isSuperAdminEmail ? 'Executive NOC' : 'Technical Support',
+        branchId: 'br_hq',
+        roleId: defaultRole.id,
+        avatarUrl: photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+        twoFactorEnabled: true,
+        status: 'active',
+        lastLogin: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      users.push(user);
+    } else {
+      user.lastLogin = new Date().toISOString();
+      if (displayName && user.fullName === 'Sarah Jenkins' && displayName !== 'Sarah Jenkins') {
+        user.fullName = displayName;
+      }
+      if (photoURL && !user.avatarUrl) {
+        user.avatarUrl = photoURL;
+      }
+    }
+
+    currentActiveUserId = user.id;
+
+    // Register active user session
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '103.145.112.45';
+    const userAgent = req.headers['user-agent'] || 'Chrome / macOS';
+    
+    // Check if session already exists for this client or create new
+    const existingCurrentSession = sessions.find(s => s.userId === user!.id && s.isCurrent);
+    if (existingCurrentSession) {
+      existingCurrentSession.lastActiveTime = new Date().toISOString();
+      existingCurrentSession.status = 'active';
+    } else {
+      // Mark others non-current
+      sessions.forEach(s => {
+        if (s.userId === user!.id) s.isCurrent = false;
+      });
+      sessions.unshift({
+        id: generateId('sess_'),
+        userId: user.id,
+        ipAddress: ip.replace('::ffff:', ''),
+        device: 'Web Client (Firebase Auth)',
+        browser: userAgent.includes('Firefox') ? 'Firefox' : userAgent.includes('Safari') && !userAgent.includes('Chrome') ? 'Safari' : 'Chrome 128.0',
+        os: userAgent.includes('Mac') ? 'macOS Sonoma' : userAgent.includes('Windows') ? 'Windows 11' : 'Linux x86_64',
+        location: 'Dhaka, Bangladesh',
+        loginTime: new Date().toISOString(),
+        lastActiveTime: new Date().toISOString(),
+        isCurrent: true,
+        status: 'active'
+      });
+    }
+
+    // Append Audit Log
+    auditLogs.unshift({
+      id: generateId('audit_'),
+      userId: user.id,
+      userName: user.fullName,
+      userRole: roles.find(r => r.id === user!.roleId)?.name || 'Admin',
+      action: 'LOGIN',
+      module: 'AUTH',
+      recordId: user.id,
+      recordTitle: `Firebase Auth Session (${email || uid})`,
+      oldValue: null,
+      newValue: { lastLogin: user.lastLogin, email: user.email },
+      ipAddress: ip.replace('::ffff:', ''),
+      device: 'Web Client (Firebase)',
+      status: 'success',
+      timestamp: new Date().toISOString()
+    });
+
+    dbManager.saveDatabase();
+
+    const role = roles.find(r => r.id === user!.roleId) || roles[0];
+    const allRoles = dbManager.get('roles');
+    const allBranches = dbManager.get('branches');
+
+    res.json({
+      success: true,
+      user,
+      role,
+      availableRoles: allRoles,
+      branches: allBranches
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to synchronize Firebase session' });
+  }
+});
+
+apiRouter.post('/auth/logout-firebase', (req, res) => {
+  try {
+    const sessions = dbManager.get('sessions');
+    const auditLogs = dbManager.get('auditLogs');
+    const { user, role } = getCurrentUser();
+
+    sessions.forEach(s => {
+      if (s.userId === user.id && s.isCurrent) {
+        s.status = 'terminated';
+        s.isCurrent = false;
+      }
+    });
+
+    auditLogs.unshift({
+      id: generateId('audit_'),
+      userId: user.id,
+      userName: user.fullName,
+      userRole: role.name,
+      action: 'LOGOUT',
+      module: 'AUTH',
+      recordId: user.id,
+      recordTitle: `Firebase Session Terminated (${user.email})`,
+      oldValue: { status: 'active' },
+      newValue: { status: 'terminated' },
+      ipAddress: '103.145.112.45',
+      device: 'Web Client',
+      status: 'success',
+      timestamp: new Date().toISOString()
+    });
+
+    dbManager.saveDatabase();
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to process logout' });
+  }
+});
+
 // ----------------------------------------------------
 // 1. GLOBAL SEARCH
 // ----------------------------------------------------

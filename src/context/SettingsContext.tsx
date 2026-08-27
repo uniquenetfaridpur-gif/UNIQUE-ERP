@@ -1,4 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
+  User as FirebaseUser
+} from 'firebase/auth';
+import { auth, googleAuthProvider } from '../lib/firebase';
 import { apiFetch } from '../lib/api';
 import { User, Role, Branch, CompanySettings } from '../types';
 
@@ -19,6 +31,74 @@ export interface SectionMeta {
   badge?: string;
 }
 
+export const SECTION_PERMISSION_MAP: Record<string, string> = {
+  // Main
+  company: 'company',
+  profile: 'profile',
+  'users-roles': 'users',
+  security: 'security',
+  branches: 'company',
+
+  // ISP Core
+  'isp-general': 'isp',
+  'isp-packages': 'isp',
+  mikrotik: 'isp',
+  radius: 'isp',
+  olt: 'isp',
+  onu: 'isp',
+  'ip-pools': 'isp',
+  vlans: 'isp',
+  bandwidth: 'isp',
+  'network-monitoring': 'isp',
+
+  // Finance & Billing
+  finance: 'finance',
+  billing: 'billing',
+  'payment-gateways': 'finance',
+  'pos-cash': 'finance',
+  'chart-of-accounts': 'finance',
+  'tax-vat': 'finance',
+
+  // Customer & CRM
+  'customer-portal': 'crm',
+  'lead-pipeline': 'crm',
+  'support-tickets': 'crm',
+  resellers: 'crm',
+
+  // Inventory & Logistics
+  inventory: 'inventory',
+  warehouses: 'inventory',
+  suppliers: 'inventory',
+
+  // HR & Payroll
+  hr: 'hr',
+  designations: 'hr',
+  attendance: 'hr',
+  'leave-types': 'hr',
+
+  // Communications
+  'sms-gateway': 'communications',
+  'email-smtp': 'communications',
+  'notification-templates': 'communications',
+
+  // Infrastructure & System
+  'audit-logs': 'system',
+  'backup-restore': 'system',
+  'system-maintenance': 'system',
+  database: 'system',
+  'api-webhooks': 'system',
+};
+
+export const hasSectionPermission = (role: Role | null, sectionId: string): boolean => {
+  if (!role) return false;
+  if (sectionId === 'profile' || sectionId === 'company') return true;
+  if (role.permissions?.['*']?.includes('*')) return true;
+
+  const requiredModule = SECTION_PERMISSION_MAP[sectionId] || 'company';
+  const modulePerms = role.permissions?.[requiredModule] || role.permissions?.['*'];
+  return !!(modulePerms && modulePerms.length > 0);
+};
+
 export const SETTINGS_SECTION_MAP: Record<string, SectionMeta> = {
   // Main
   company: {
@@ -31,11 +111,11 @@ export const SETTINGS_SECTION_MAP: Record<string, SectionMeta> = {
   },
   profile: {
     id: 'profile',
-    title: 'My Profile',
+    title: 'My Profile & Security',
     parentGroup: 'Main',
     groupId: 'general',
     defaultGroupSection: 'profile',
-    description: 'Account settings & personal security'
+    description: 'Firebase authentication, active sessions & credentials'
   },
   'users-roles': {
     id: 'users-roles',
@@ -386,9 +466,27 @@ export const getSectionMeta = (sectionId: string): SectionMeta => {
 };
 
 interface SettingsContextType {
+  // Navigation & Sections
   currentSection: string;
   setCurrentSection: (section: string) => void;
   currentSectionMeta: SectionMeta;
+  canAccessSection: (sectionId: string) => boolean;
+
+  // Firebase Auth & Session State
+  authUser: FirebaseUser | null;
+  isAuthenticated: boolean;
+  isAuthLoading: boolean;
+  isAuthModalOpen: boolean;
+  setIsAuthModalOpen: (open: boolean) => void;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (email: string, password: string, fullName: string) => Promise<void>;
+  loginWithGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  sendVerificationEmail: () => Promise<void>;
+  demoLogin: (roleId?: string) => Promise<void>;
+
+  // Operator Profile & RBAC
   currentUser: User | null;
   currentRole: Role | null;
   availableRoles: Role[];
@@ -416,6 +514,10 @@ const SettingsContext = createContext<SettingsContextType | undefined>(undefined
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentSection, setCurrentSectionState] = useState<string>('company');
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentRole, setCurrentRole] = useState<Role | null>(null);
   const [availableRoles, setAvailableRoles] = useState<Role[]>([]);
@@ -449,7 +551,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // Fallback
     }
-    return ['company', 'mikrotik', 'billing', 'users-roles'];
+    return ['company', 'profile', 'mikrotik', 'billing', 'users-roles'];
   });
 
   const togglePinSection = useCallback((sectionId: string) => {
@@ -474,6 +576,35 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const isSectionPinned = useCallback((sectionId: string) => {
     return pinnedSections.includes(sectionId);
   }, [pinnedSections]);
+
+  const syncFirebaseUserToBackend = useCallback(async (fbUser: FirebaseUser) => {
+    try {
+      const response = await apiFetch<{
+        success: boolean;
+        user: User;
+        role: Role;
+        availableRoles: Role[];
+        branches: Branch[];
+      }>('/auth/sync-firebase', {
+        method: 'POST',
+        body: JSON.stringify({
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+          photoURL: fbUser.photoURL
+        })
+      });
+
+      if (response.success) {
+        setCurrentUser(response.user);
+        setCurrentRole(response.role);
+        setAvailableRoles(response.availableRoles || []);
+        setBranches(response.branches || []);
+      }
+    } catch (err: any) {
+      console.warn('Backend Firebase session sync notice:', err.message);
+    }
+  }, []);
 
   const refreshGlobalState = useCallback(async () => {
     setIsLoading(true);
@@ -503,9 +634,22 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, []);
 
+  // Firebase Auth State Listener
   useEffect(() => {
-    refreshGlobalState();
-  }, [refreshGlobalState]);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      setIsAuthLoading(false);
+
+      if (user) {
+        await syncFirebaseUserToBackend(user);
+      } else {
+        // Refresh base session state
+        await refreshGlobalState();
+      }
+    });
+
+    return () => unsubscribe();
+  }, [syncFirebaseUserToBackend, refreshGlobalState]);
 
   // Global Keyboard Shortcut for Search (Ctrl+K or Cmd+K)
   useEffect(() => {
@@ -519,6 +663,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const canAccessSection = useCallback((sectionId: string): boolean => {
+    return hasSectionPermission(currentRole, sectionId);
+  }, [currentRole]);
+
   const setCurrentSection = (section: string) => {
     if (isDirty) {
       if (!window.confirm('You have unsaved changes in this settings module. Are you sure you want to discard changes and navigate away?')) {
@@ -527,6 +675,58 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setIsDirty(false);
     }
     setCurrentSectionState(section);
+  };
+
+  const loginWithEmail = async (email: string, pass: string) => {
+    const credential = await signInWithEmailAndPassword(auth, email, pass);
+    await syncFirebaseUserToBackend(credential.user);
+    showToast(`Signed in securely as ${credential.user.email}`, 'success');
+  };
+
+  const signUpWithEmail = async (email: string, pass: string, name: string) => {
+    const credential = await createUserWithEmailAndPassword(auth, email, pass);
+    if (name) {
+      await updateProfile(credential.user, { displayName: name });
+    }
+    await syncFirebaseUserToBackend(credential.user);
+    showToast(`Account registered and verified for ${name || email}`, 'success');
+  };
+
+  const loginWithGoogle = async () => {
+    const credential = await signInWithPopup(auth, googleAuthProvider);
+    await syncFirebaseUserToBackend(credential.user);
+    showToast(`Signed in with Google Workspace as ${credential.user.email}`, 'success');
+  };
+
+  const logout = async () => {
+    try {
+      await apiFetch('/auth/logout-firebase', { method: 'POST' });
+    } catch (e) {
+      // ignore
+    }
+    await signOut(auth);
+    setAuthUser(null);
+    await refreshGlobalState();
+    showToast('Signed out of operator session', 'info');
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    await sendPasswordResetEmail(auth, email);
+    showToast(`Password reset link dispatched to ${email}`, 'success');
+  };
+
+  const sendVerificationEmail = async () => {
+    if (auth.currentUser) {
+      await sendEmailVerification(auth.currentUser);
+      showToast(`Verification email dispatched to ${auth.currentUser.email}`, 'success');
+    } else {
+      throw new Error('No active user logged in');
+    }
+  };
+
+  const demoLogin = async (roleId: string = 'role_super_admin') => {
+    await switchRole(roleId);
+    showToast(`Active session established with role context`, 'success');
   };
 
   const switchRole = async (roleId: string) => {
@@ -549,12 +749,27 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return getSectionMeta(currentSection);
   }, [currentSection]);
 
+  const isAuthenticated = !!authUser || !!currentUser;
+
   return (
     <SettingsContext.Provider
       value={{
         currentSection,
         setCurrentSection,
         currentSectionMeta,
+        canAccessSection,
+        authUser,
+        isAuthenticated,
+        isAuthLoading,
+        isAuthModalOpen,
+        setIsAuthModalOpen,
+        loginWithEmail,
+        signUpWithEmail,
+        loginWithGoogle,
+        logout,
+        sendPasswordReset,
+        sendVerificationEmail,
+        demoLogin,
         currentUser,
         currentRole,
         availableRoles,

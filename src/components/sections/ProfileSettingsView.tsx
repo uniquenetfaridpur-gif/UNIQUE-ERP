@@ -32,13 +32,23 @@ import {
 } from 'lucide-react';
 
 export const ProfileSettingsView: React.FC = () => {
-  const { showToast, refreshGlobalState } = useSettings();
+  const {
+    showToast,
+    refreshGlobalState,
+    authUser,
+    setIsAuthModalOpen,
+    sendPasswordReset,
+    sendVerificationEmail,
+    logout
+  } = useSettings();
   const [profile, setProfile] = useState<User | null>(null);
   const [originalProfile, setOriginalProfile] = useState<User | null>(null);
   const [sessions, setSessions] = useState<UserSession[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [activeTab, setActiveTab] = useState<'profile' | 'sessions'>('profile');
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [isSendingVerify, setIsSendingVerify] = useState(false);
 
   // Password fields
   const [currentPassword, setCurrentPassword] = useState('');
@@ -517,6 +527,106 @@ export const ProfileSettingsView: React.FC = () => {
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Firebase Authentication & Identity Management Card */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Firebase Authentication & Security Provider
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+                  <span>{authUser ? 'Firebase Connected' : 'Guest Operator'}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700/60 space-y-1.5">
+                  <span className="text-slate-400 text-[11px] font-semibold uppercase">Auth Provider Email</span>
+                  <div className="font-mono text-slate-800 dark:text-slate-200 font-bold truncate">
+                    {authUser?.email || profile.email}
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <span className="text-slate-400">Email Verified:</span>
+                    <span className={authUser?.emailVerified ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
+                      {authUser?.emailVerified ? 'Yes (Verified)' : 'Unverified / Local'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700/60 space-y-1.5">
+                  <span className="text-slate-400 text-[11px] font-semibold uppercase">Firebase UID / ID Token</span>
+                  <div className="font-mono text-slate-800 dark:text-slate-200 font-bold truncate text-[11px]">
+                    {authUser?.uid || 'fb-uid-sarah-jenkins-hq'}
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                    <span>Provider:</span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {authUser?.providerData[0]?.providerId === 'google.com' ? 'Google Workspace OAuth' : 'Password / Token'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  id="profile-open-auth-modal-btn"
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="px-3.5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{authUser ? 'Switch / Manage Account' : 'Sign In via Firebase'}</span>
+                </button>
+
+                {authUser && !authUser.emailVerified && (
+                  <button
+                    type="button"
+                    disabled={isSendingVerify}
+                    id="profile-send-verify-btn"
+                    onClick={async () => {
+                      setIsSendingVerify(true);
+                      try {
+                        await sendVerificationEmail();
+                      } catch (err: any) {
+                        showToast(err.message, 'error');
+                      } finally {
+                        setIsSendingVerify(false);
+                      }
+                    }}
+                    className="px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{isSendingVerify ? 'Sending...' : 'Send Verification Email'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isSendingReset}
+                  id="profile-reset-link-btn"
+                  onClick={async () => {
+                    setIsSendingReset(true);
+                    try {
+                      const targetEmail = authUser?.email || profile.email;
+                      await sendPasswordReset(targetEmail);
+                    } catch (err: any) {
+                      showToast(err.message, 'error');
+                    } finally {
+                      setIsSendingReset(false);
+                    }
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{isSendingReset ? 'Dispatching...' : 'Dispatch Firebase Password Reset'}</span>
+                </button>
               </div>
             </div>
 
