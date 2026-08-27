@@ -1,0 +1,6 @@
+{
+  "name": "Enterprise ERP Settings",
+  "description": "Production-ready Enterprise ERP & ISP Settings module with modular RBAC, network hardware configuration, billing, security, and live health monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
