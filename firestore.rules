@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'uniquenetfaridpur@gmail.com'
+      );
+    }
+
+    function isValidUser(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 64 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 128 &&
+             data.email is string && data.email.size() <= 128 &&
+             data.roleId is string && data.roleId.size() <= 64 &&
+             data.status in ['active', 'inactive', 'suspended'];
+    }
+
+    function isValidCompany(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 200 &&
+             data.email is string && data.email.size() <= 128;
+    }
+
+    function isValidAuditLog(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.action is string && data.action.size() <= 64 &&
+             data.module is string && data.module.size() <= 64 &&
+             data.details is string && data.details.size() <= 2000;
+    }
+
+    function isValidSession(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.device is string && data.device.size() <= 128 &&
+             data.ipAddress is string && data.ipAddress.size() <= 64 &&
+             data.status in ['active', 'terminated', 'expired'];
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (request.auth.uid == userId || isAdmin());
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'avatarUrl', 'twoFactorEnabled', 'department', 'designation', 'updatedAt']))
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Company Settings collection
+    match /company/{companyId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(companyId) && isValidCompany(incoming());
+      allow delete: if false;
+    }
+
+    // Audit Logs collection (Append-only immutability)
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming()) && incoming().userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Sessions collection
+    match /sessions/{sessionId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(sessionId) && isValidSession(incoming()) && incoming().userId == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(sessionId) && isValidSession(incoming()) && (
+        isAdmin() ||
+        (resource.data.userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveTime', 'status']))
+      );
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Connection validation test doc
+    match /test/{docId} {
+      allow read, write: if isSignedIn();
+    }
+  }
+}
